@@ -465,7 +465,8 @@ class BayesianInference:
                         "sample size %.1f", size, self.ess)
 
         # map the drawn positions back onto rows of the original prior
-        drawn = np.random.default_rng().choice(source.size, size=size, replace=True,
+        # From the global generator, which draw_prior_sample seeds, so a seeded calibration repeats.
+        drawn = np.random.default_rng(np.random.randint(0, 2 ** 31)).choice(source.size, size=size, replace=True,
                                                p=weights)
         post_index = source[drawn]
 
@@ -600,6 +601,57 @@ class BayesianInference:
                 self.IE = self.log_BME - np.mean(self.post_logpdf) - self.ELPD
             else:
                 self.IE = None
+
+
+def draw_prior_sample(experiment_design, n_samples, seed=None):
+    """The prior sample of a calibration and the seed it was drawn with.
+
+    The prior sample is ``n_samples`` random parameter sets from the prior ranges (``bayesvalidrox`` draws them with chaospy's ``random`` rule, from NumPy's global generator). It is not the initial design: the surrogate is evaluated on it, the posterior is the part of it that rejection sampling (or Bayesian weighting) keeps, and every active-learning run is one of its points. Without a seed, a repeated calibration or a restart draws another sample, and its posterior, credible intervals and next runs differ by the sampling noise.
+
+    The global generator is seeded here, so what else draws from it repeats as well: rejection sampling, Bayesian weighting and the random choice between two utility functions. The utility of the candidates is drawn in worker processes when ``sampling['bal_n_jobs']`` is not 1, and these have generators of their own, so only ``bal_n_jobs = 1`` repeats the choice of the active-learning runs exactly.
+
+    Parameters
+    ----------
+    experiment_design : object
+        ``bayesvalidrox`` ``ExpDesigns`` instance.
+    n_samples : int
+        Size of the prior sample, ``sampling['prior_samples']``.
+    seed : int or None
+        ``sampling['random_seed']``. ``None`` draws a new seed, which is returned and logged, so the calibration can be repeated.
+
+    Returns
+    -------
+    tuple
+        ``(samples [n_samples, ndim], seed)``.
+    """
+    if seed is None:
+        seed = int(np.random.SeedSequence().entropy % 2 ** 32)
+    seed = int(seed)
+    np.random.seed(seed)
+    samples = experiment_design.generate_samples(n_samples)
+    logger.info(
+        f"Prior sample: {int(n_samples)} random parameter sets from the prior ranges, random seed {seed} "
+        f"(sampling['random_seed']). The posterior is the part of this sample that the inference accepts, "
+        f"and every active-learning run is one of its points; the full-model runs of the initial design "
+        f"come from the {getattr(experiment_design, 'sampling_method', 'configured')} design instead.")
+    return samples, seed
+
+
+def new_point_message(sequential_design, new_tp, util_fun):
+    """Where the next full-model run of the sequential design comes from, in one log line."""
+    point = np.array2string(np.asarray(new_tp), precision=6, separator=", ")
+    candidates = getattr(sequential_design, "candidates", None)
+    n_candidates = 0 if candidates is None else int(np.asarray(candidates).shape[0])
+    if util_fun == "":
+        return f"Next full-model run: {point}, the next point of the Sobol sequence over the prior ranges."
+    if util_fun == "global_mc":
+        return (f"Next full-model run: {point}, the one of {n_candidates} candidate parameter sets of the prior "
+                f"sample that lies farthest from the runs already made.")
+    mode = ("half utility, half distance from the runs already made"
+            if getattr(sequential_design, "do_tradeoff", False) else "utility only")
+    return (f"Next full-model run: {point}, the best of {n_candidates} candidate parameter sets of the prior "
+            f"sample by the utility '{util_fun}' ({mode}). Candidates are taken from the prior sample, not from "
+            f"the posterior.")
 
 
 class SequentialDesign:
@@ -870,7 +922,7 @@ class SequentialDesign:
                     f"This message is shown once per process.")
                 _WARNED_INDEFINITE_COVARIANCE = True
             rv = stats.multivariate_normal(mean=y_mean, cov=cov, allow_singular=True)
-        y_mc = rv.rvs(size=self.mc_exploration)                 # sample from posterior space
+        y_mc = rv.rvs(size=self.mc_exploration)                 # outputs drawn from the emulator's predictive distribution at this candidate
         logPriorLikelihoods = rv.logpdf(y_mc)                   # get prior probability
 
         # No model_error here, deliberately: y_mc is drawn *from* the GP predictive

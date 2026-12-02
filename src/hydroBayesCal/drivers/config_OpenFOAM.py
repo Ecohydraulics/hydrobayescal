@@ -165,6 +165,13 @@ sampling = {
     # refining the mode it started in, which is how a local maximum survives to the end
     # of a calibration. True or False force the behaviour.
     'bal_exploration_tradeoff': 'auto',
+
+    # Seed of the prior sample: the random parameter sets from the prior ranges on which
+    # the surrogate is evaluated, out of which the posterior is accepted and the
+    # active-learning runs are picked (the initial design is a separate Sobol design).
+    # None draws a new seed and logs it ("Prior sample: ... random seed N"); put that
+    # number here to repeat a calibration, or a fixed one from the start.
+    'random_seed': None,
 }
 
 # ============================================================================

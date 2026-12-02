@@ -13,7 +13,8 @@ import bayesvalidrox as bvr
 
 # Import own scripts
 from hydroBayesCal.openfoam.control_openfoam import OpenFOAMModel
-from hydroBayesCal.surrogate.bal_functions import BayesianInference, SequentialDesign
+from hydroBayesCal.surrogate.bal_functions import (BayesianInference, SequentialDesign, draw_prior_sample,
+                                                    new_point_message)
 from hydroBayesCal.surrogate.gpe_skl import *
 from hydroBayesCal.surrogate.gpe_gpytorch import *
 from hydroBayesCal.surrogate.hydraulic_mean import check_gp_mean, driver_trend_features
@@ -180,6 +181,7 @@ def run_bal_model(collocation_points,
                   bal_n_jobs=-1,
                   tp_normalization=True,
                   gp_mean="constant",
+                  random_seed=None,
                   ):
     """
     Executes the Bayesian Active Learning (BAL) model to select new training points and evaluate the hydrodynamic model.
@@ -223,6 +225,9 @@ def run_bal_model(collocation_points,
     gp_mean : {"constant", "linear", "hydraulic"}
         Mean function of the gpytorch emulators, see :mod:`~hydroBayesCal.surrogate.hydraulic_mean`. ``"constant"`` (default) is the mean function of releases up to 1.13. ``"hydraulic"`` adds a trend whose shape follows the physics of every calibration parameter (bed friction law, wall roughness ``ks``, k-ε coefficient ``Cmu``) and is linear in the other parameters; ``"linear"`` a linear trend in all of them. Either trend also switches on ``tp_normalization``. ``sampling['gp_mean']`` in the configuration. Not used by the scikit-learn emulator.
 
+    random_seed : int or None
+        Seed of the prior sample and of the other random draws of the calibration, ``sampling['random_seed']``. ``None`` (default) draws a new seed and logs it, and stores it as ``bayesian_dict['random_seed']``; give that value to repeat the calibration. See :func:`~hydroBayesCal.surrogate.bal_functions.draw_prior_sample`.
+
     Returns
     -------
     bayesian_dict : dict
@@ -234,7 +239,7 @@ def run_bal_model(collocation_points,
     """
 
     #Prior sampling
-    prior = experiment_design.generate_samples(prior_samples)
+    prior, random_seed = draw_prior_sample(experiment_design, prior_samples, random_seed)
     prior_logpdf = np.log(experiment_design.j_dist.pdf(prior.T)).reshape(-1)
     # Number of BAL iterations:
     # only_bal_mode + not complete_bal_mode: only re-analysis of stored runs (0 iterations)
@@ -280,7 +285,7 @@ def run_bal_model(collocation_points,
                      'RE': np.zeros(n_iter + 1), 'IE': np.zeros(n_iter + 1), 'post_size': np.zeros(n_iter + 1),
                      'posterior': [None] * (n_iter + 1),
                      f'{experiment_design.exploit_method}_{experiment_design.util_func}': np.zeros(n_iter),
-                     'util_func': np.empty(n_iter, dtype=object), 'prior': prior, 'observations': complex_model.observations,
+                     'util_func': np.empty(n_iter, dtype=object), 'prior': prior, 'random_seed': random_seed, 'observations': complex_model.observations,
                      'errors': complex_model.measurement_errors,
                      # parameter names and ranges
                      'calibration_parameters': complex_model.calibration_parameters,
@@ -299,13 +304,19 @@ def run_bal_model(collocation_points,
     bayesian_dict['post_loglikelihood'] = [None] * (n_iter + 1)
     bayesian_dict['post_logpdf'] = [None] * (n_iter + 1)
     # Exploration/exploitation: 'auto' starts with exploitation only and switches on exploration if the posterior gets more than one mode (same as bal_telemac.py). do_tradeoff has to be set here: the first BAL iteration reads it, and without it the run fails with a NameError after the whole initial design was simulated.
+    # Only worth a line in the log where active learning runs.
+    log_selection = logger.info if n_iter > 0 else logger.debug
+    if n_iter == 0:
+        logger.info(f"No active learning: the surrogate is trained once on the "
+                    f"{experiment_design.n_init_samples} initial runs and no full-model run is "
+                    f"added (max_runs equals init_runs, or stored runs are re-analysed).")
     if bal_exploration_tradeoff == "auto":
         do_tradeoff = False
-        logger.info("BAL point selection: exploitation only, exploration is added if the "
+        log_selection("BAL point selection: exploitation only, exploration is added if the "
                     "posterior has more than one mode (bal_exploration_tradeoff = 'auto').")
     else:
         do_tradeoff = bool(bal_exploration_tradeoff)
-        logger.info(f"BAL point selection: "
+        log_selection(f"BAL point selection: "
                     f"{'exploration/exploitation trade-off' if do_tradeoff else 'exploitation only'} "
                     f"(set by bal_exploration_tradeoff).")
     # Trend of the emulator mean, the same for every iteration (sampling['gp_mean']; None for the constant mean). A trend switches on the input scaling of the emulators.
@@ -540,7 +551,7 @@ def run_bal_model(collocation_points,
                                   n_jobs=bal_n_jobs)
 
             new_tp, util_fun = SD.run_sequential_design(prior_samples=prior)
-            logger.info(f"The new collocation point after rejection sampling is {new_tp} obtained with {util_fun}")
+            logger.info(new_point_message(SD, new_tp, util_fun))
             bayesian_dict['util_func'][it] = util_fun
             bayesian_dict['exploration_tradeoff_active'][it] = do_tradeoff
 
@@ -709,6 +720,7 @@ def main():
         bal_n_jobs=config.sampling.get('bal_n_jobs', -1),
         tp_normalization=config.sampling.get('tp_normalization', True),
         gp_mean=config.sampling.get('gp_mean', 'constant'),
+        random_seed=config.sampling.get('random_seed', None),
     )
 
 

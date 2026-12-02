@@ -137,6 +137,7 @@ def main():
         bal_n_jobs=config.sampling.get("bal_n_jobs", -1),
         tp_normalization=config.sampling.get("tp_normalization", True),
         gp_mean=config.sampling.get("gp_mean", "constant"),
+        random_seed=config.sampling.get("random_seed", None),
     )
 
 

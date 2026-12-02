@@ -51,6 +51,7 @@ EXPECTED_FALLBACKS = {
     "point_time_column": None,
     "tp_normalization": True,
     "gp_mean": "constant",
+    "random_seed": None,
 }
 
 #: Keys a configuration file may leave out. A driver that reads one of them without a fallback hands ``None`` to the library, or fails on the missing key, and does so after the initial design has been simulated.

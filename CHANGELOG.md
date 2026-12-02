@@ -4,6 +4,17 @@ All notable changes to HydroBayesCal are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Seeded prior sample**: `sampling['random_seed']` seeds the prior sample (the random parameter sets on which the surrogate is evaluated, out of which the posterior is accepted and the active-learning runs are picked) and the other draws from NumPy's global generator (rejection sampling, Bayesian weighting). Without it a seed is drawn, logged (`Prior sample: ... random seed N`) and stored as `random_seed` in `BAL_dictionary.pkl`, so any calibration can be repeated; before, every run and every restart drew another prior sample. The choice of the active-learning runs repeats exactly with `bal_n_jobs = 1`. All drivers and the three configuration templates.
+- `docs/workflow.rst`: section "Where the parameter sets come from".
+
+### Changed
+- The log line of every active-learning run says where it comes from: `Next full-model run: [...], the best of N candidate parameter sets of the prior sample by the utility 'dkl' (utility only). Candidates are taken from the prior sample, not from the posterior.` It read "The new collocation point after rejection sampling is ...", although the point is not drawn by rejection sampling.
+- With `max_runs` equal to `init_runs` the log states that there is no active learning, instead of describing how it would select points.
+- The agreement check names its two states by their source: "before calibration (32 full-model runs of the initial design over the prior ranges)" and "after calibration (488 surrogate predictions at the posterior samples)", instead of "ensemble members" for both.
+
 ## [1.15.0] - 2026-11-20
 
 ### Added

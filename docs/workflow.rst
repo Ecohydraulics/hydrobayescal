@@ -556,6 +556,18 @@ With the initial model setup and the measurement points, the Bayesian model opti
    * Run the complex model (i.e., TELEMAC) with the best-performing calibration parameter values.
 4.  Repeat the process until the maximum number of iterations or a convergence in BME/RE is reached. Consider trying more iteration steps, other calibration parameters, or other value ranges if the calibration results in physical non-sense combinations.
 
+Where the parameter sets come from
+++++++++++++++++++++++++++++++++++
+
+* **Initial runs** of the full model: the design of ``parameter_sampling_method`` over the prior ranges (by default a scrambled Sobol sequence), or the user's collocation points.
+* **Prior sample**: ``prior_samples`` random parameter sets from the prior distribution, drawn once per start of the driver with the seed ``sampling['random_seed']``. The surrogate is evaluated on it.
+* **Posterior**: the part of the prior sample that rejection sampling accepts (with ``'bayesian_weighting'``, a weighted resample of it). New full-model runs are never drawn from it.
+* **Active-learning runs** of the full model: each one is the candidate with the highest utility among the first ``mc_samples_al`` unused points of the prior sample. They gather where the posterior is because the utility favors parameter sets whose predictions come close to the measurements, not because they are drawn from the posterior.
+
+The log names the source of each: one line ``Prior sample: ... random seed N`` and one line ``Next full-model run: ...`` per iteration. With ``max_runs`` equal to ``init_runs`` there is no active learning, and the log says so. Without ``random_seed``, every calibration and every restart draws another prior sample, so the posterior, its credible intervals and the next runs differ by the sampling noise. The seed that was drawn is logged and stored as ``random_seed`` in ``BAL_dictionary.pkl``; setting it repeats the calibration. The choice of the active-learning runs repeats exactly only with ``bal_n_jobs = 1``, because worker processes draw from generators of their own.
+
+The closing agreement check compares two different things with the measurements: "before calibration" are the full-model runs of the initial design over the prior ranges, "after calibration" are surrogate predictions at the posterior samples. A target agrees when its mean residual and its RMSE stay within the larger of the deadband (2 % of the mean measured value) and the mean measurement uncertainty, which includes ``calibration['measurement_error']`` times the measured value.
+
 Staying out of a local maximum
 +++++++++++++++++++++++++++++++
 
