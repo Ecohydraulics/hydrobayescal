@@ -70,7 +70,11 @@ The calibration-points CSV must carry `Point, X, Y` plus a `<TARGET>_DATA` and `
 column per calibration target (resolved case-insensitively). TELEMAC only: `extraction['point_time_column']` (default `None`) names an optional column with an extraction time per point in seconds on the SLF time axis (`config_telemac.point_times` / `point_time_index`); at such a point `"mean_last"` becomes the internal mode `config_telemac.MEAN_WINDOW` (the `n` steps ending there) and `"last"`/`"index"` become `"index"`. The mode is called `"mean_last"`, never `"last_mean"`. Total variance is
 `measurement_error**2 + gpe_error**2 + model_structural_error**2 + site_specific_error**2`. The
 three relative terms default to 0.10 / 0.0 / 0.0 as fractions of the measured value; the last comes
-from the `_ERROR` column in physical units. `gpe_error` is 0.0 because the drivers default to
+from the `_ERROR` column in physical units. Each relative term is a number or a dict with one share per
+calibration target (`hysim.relative_error_shares`, resolved into `relative_error_shares` on the model);
+a number is not applied to targets measured from a datum (`hysim.INTERVAL_SCALE_TARGETS`: water level,
+bed elevation, temperature), because 0.10 of 816 m a.s.l. is 82 m. Drivers log and test the terms
+through `relative_error_summary` / `largest_relative_share`, never by formatting the raw config value. `gpe_error` is 0.0 because the drivers default to
 `include_surrogate_error=True`, which feeds the real GPE predictive standard deviation into the
 likelihood as `model_error`; a non-zero `gpe_error` would count that twice.
 

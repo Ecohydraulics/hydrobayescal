@@ -49,6 +49,177 @@ def results_folder_name(calibration_case=None):
     return f"{RESULTS_FOLDER}_{case}"
 
 
+#: The relative terms of the observation variance and their defaults. Each is a share of the measured value, given as one number for every calibration target or as a dict with one share per target (:func:`relative_error_shares`).
+RELATIVE_ERROR_TERMS = {"gpe_error": 0.0, "measurement_error": 0.10, "model_structural_error": 0.0}
+
+#: Calibration targets measured from a datum (sea level, a reference level, 0 degrees Celsius) instead of from a natural zero. A share of the measured value is no error for them: 0.10 of a water level of 816 m a.s.l. is 82 m, and a temperature near 0 degrees Celsius would get no error at all. A number given for a relative error term is therefore not applied to them (:func:`relative_error_shares`). Names are compared without regard to case, underscores and a trailing period.
+INTERVAL_SCALE_TARGETS = ("FREE SURFACE", "WATER LEVEL", "BOTTOM", "BED ELEVATION", "BED LEVEL", "ELEVATION Z",
+                          "TEMPERATURE", "WATER TEMPERATURE")
+
+
+#: Warnings about a share and targets measured from a datum that have been given, so that a multiflow calibration, which reads the calibration points once per flow, gives each once.
+_DATUM_WARNINGS = set()
+
+
+def _warn_once(message):
+    if message not in _DATUM_WARNINGS:
+        _DATUM_WARNINGS.add(message)
+        logger_warn.warning(message)
+
+
+def _target_key(name):
+    """A calibration target name for comparisons: case, underscores, repeated spaces and a trailing period do not count."""
+    return " ".join(str(name).replace("_", " ").rstrip(".").upper().split())
+
+
+def is_interval_scale(target):
+    """Whether a calibration target is measured from a datum, see :data:`INTERVAL_SCALE_TARGETS`.
+
+    Parameters
+    ----------
+    target : str
+        Name of the calibration target, e.g. ``"FREE SURFACE"`` or ``"WATER_LEVEL"``.
+
+    Returns
+    -------
+    bool
+    """
+    return _target_key(target) in {_target_key(name) for name in INTERVAL_SCALE_TARGETS}
+
+
+def _share(term, value, target=None):
+    """One share of a relative error term, checked: a finite number of at least 0."""
+    where = f"calibration['{term}']" + (f"['{target}']" if target is not None else "")
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ValueError(f"{where} is {value!r}; a share of the measured value has to be a number of at least 0, "
+                         f"or, for the whole term, a dict with one share per calibration target.")
+    value = float(value)
+    if not np.isfinite(value) or value < 0.0:
+        raise ValueError(f"{where} is {value}; a share of the measured value has to be a finite number of at least 0.")
+    return value
+
+
+def relative_error_shares(term, value, calibration_quantities, extraction_quantities=None):
+    """The share of the measured value that one relative error term gives each calibration target.
+
+    The observation variance adds three relative terms, ``measurement_error``, ``gpe_error`` and ``model_structural_error``, to the absolute ``<target>_ERROR`` column of the calibration-points file. A share of the measured value is a sensible error for a target measured from a natural zero (water depth, velocity, turbulent kinetic energy), and no error at all for one measured from a datum (:data:`INTERVAL_SCALE_TARGETS`): up to release 1.15, the default ``measurement_error = 0.10`` gave a water level of 816 m a.s.l. an error of 82 m, which took the water level out of the calibration.
+
+    Parameters
+    ----------
+    term : str
+        Name of the term, for the messages: ``"measurement_error"``, ``"gpe_error"`` or ``"model_structural_error"``.
+    value : float or dict
+        A number is the share of every calibration target on a ratio scale; a target measured from a datum gets 0 instead, and a warning says so once. A dict gives one share per calibration target, e.g. ``{"WATER DEPTH": 0.10, "SCALAR VELOCITY": 0.15}``; its keys are matched without regard to case, underscores and a trailing period, and a target it does not name gets 0. A share that a dict gives a target measured from a datum is applied, with a warning.
+    calibration_quantities : list of str
+        The calibration targets, in the column order of the observations.
+    extraction_quantities : list of str, optional
+        A dict may also name extraction quantities, which can become calibration targets on a restart (``only_bal_mode``) without editing the dict.
+
+    Returns
+    -------
+    numpy.ndarray
+        One share per calibration target, in the order of ``calibration_quantities``.
+
+    Raises
+    ------
+    ValueError
+        If a share is not a finite number of at least 0, or a key of a dict names neither a calibration nor an extraction quantity (a misspelt target would otherwise get 0 without a word).
+    """
+    targets = list(calibration_quantities or [])
+    if isinstance(value, dict):
+        known = {_target_key(name) for name in targets + list(extraction_quantities or [])}
+        given = {}
+        for key, share in value.items():
+            if _target_key(key) in given:
+                raise ValueError(f"calibration['{term}'] gives '{key}' twice, under names that differ only in case, "
+                                 f"underscores or a trailing period.")
+            if _target_key(key) not in known:
+                raise ValueError(
+                    f"calibration['{term}'] gives a share for '{key}', which is neither a calibration nor an "
+                    f"extraction quantity ({', '.join(targets + list(extraction_quantities or []))}).")
+            given[_target_key(key)] = _share(term, share, key)
+        shares = np.array([given.get(_target_key(target), 0.0) for target in targets])
+        on_datum = [target for target, share in zip(targets, shares) if share > 0.0 and is_interval_scale(target)]
+        if on_datum:
+            _warn_once(
+                f"calibration['{term}'] applies a share of the measured value to {', '.join(on_datum)}, which "
+                f"{'is' if len(on_datum) == 1 else 'are'} measured from a datum (an elevation or a temperature): the "
+                f"error then depends on where the datum lies. An error in physical units belongs in the "
+                f"<target>_ERROR column of the calibration-points file.")
+        return shares
+
+    share = _share(term, value)
+    on_datum = [target for target in targets if is_interval_scale(target)]
+    if share > 0.0 and on_datum:
+        _warn_once(
+            f"calibration['{term}'] = {share:g} is a share of the measured value and is not applied to "
+            f"{', '.join(on_datum)}: {'it is' if len(on_datum) == 1 else 'they are'} measured from a datum (an "
+            f"elevation or a temperature), where a share is no error ({share:g} of 816 m a.s.l. would be "
+            f"{share * 816:.4g} m). The error of {'this target' if len(on_datum) == 1 else 'these targets'} comes from "
+            f"the <target>_ERROR column alone. Releases up to 1.15 applied the share. To apply one anyway, give "
+            f"calibration['{term}'] as a dict, e.g. {{'{on_datum[0]}': 0.001}}.")
+    return np.array([0.0 if is_interval_scale(target) else share for target in targets])
+
+
+def _shares_of(model, term):
+    """The shares of one relative error term per calibration target of a model, or ``None`` if it has not resolved them."""
+    resolved = getattr(model, "relative_error_shares", None) or {}
+    shares = resolved.get(term)
+    return None if shares is None else dict(shares)
+
+
+def largest_relative_share(model, term):
+    """The largest share that a relative error term gives any calibration target of a model.
+
+    The drivers use it to tell whether a term is in use at all, for instance whether ``gpe_error`` would count the emulator uncertainty a second time.
+
+    Parameters
+    ----------
+    model : HydroSimulations or MultiflowModel
+        A model that has read its calibration points.
+    term : str
+        ``"measurement_error"``, ``"gpe_error"`` or ``"model_structural_error"``.
+
+    Returns
+    -------
+    float
+    """
+    shares = _shares_of(model, term)
+    if shares is None:
+        value = getattr(model, term, RELATIVE_ERROR_TERMS[term])
+        return max(map(float, value.values()), default=0.0) if isinstance(value, dict) else float(value)
+    return max(shares.values(), default=0.0)
+
+
+def relative_error_summary(model):
+    """The relative error terms of a model for the log, e.g. ``gpe_error=0.000, measurement_error=0.100 (FREE SURFACE: 0.000)``.
+
+    A term that gives every calibration target the same share is written as one number; otherwise the most common share (of equally common ones, that of the first target) is written, followed by the targets that differ from it.
+
+    Parameters
+    ----------
+    model : HydroSimulations or MultiflowModel
+        A model that has read its calibration points.
+
+    Returns
+    -------
+    str
+    """
+    parts = []
+    for term, default in RELATIVE_ERROR_TERMS.items():
+        shares = _shares_of(model, term)
+        if not shares:
+            value = getattr(model, term, default)
+            parts.append(f"{term}={value}" if isinstance(value, dict) else f"{term}={float(value):.3f}")
+            continue
+        values = list(shares.values())
+        # The most common share; among equally common ones, that of the first target.
+        common = max(values, key=lambda share: (values.count(share), -values.index(share)))
+        others = [f"{target}: {share:.3f}" for target, share in shares.items() if share != common]
+        parts.append(f"{term}={common:.3f}" + (f" ({', '.join(others)})" if others else ""))
+    return ", ".join(parts)
+
+
 class HydroSimulations(ABC):
     def __init__(
             self,
@@ -161,18 +332,18 @@ class HydroSimulations(ABC):
             If True, creates output files (inputs and outputs) corresponding to validation process.
         calibration_case : str, optional (Default: None)
             Name of the calibration case, appended to the results folder, see :func:`results_folder_name`. Without it the results go to ``<res_dir>/auto-saved-results-HydroBayesCal``.
-        gpe_error : float, optional (Default: 0.0)
+        gpe_error : float or dict, optional (Default: 0.0)
             Flat stand-in for the emulator's own uncertainty, as a fraction of each
             measured value. It defaults to 0.0 because the drivers now run with
             ``include_surrogate_error=True``, which feeds the actual per-prediction
             GPE standard deviation into the likelihood; a non-zero value here would
             count the same uncertainty a second time. Set it only when deliberately
             running with ``include_surrogate_error=False``.
-        measurement_error : float, optional (Default: 0.10)
+        measurement_error : float or dict, optional (Default: 0.10)
             Measurement error, as a fraction of each measured value, added to the
             observation variance on top of the absolute ``<target>_ERROR`` column of
             the calibration-points file. Instrument and campaign imprecision only.
-        model_structural_error : float, optional (Default: 0.0)
+        model_structural_error : float or dict, optional (Default: 0.0)
             Model structural error, as a fraction of each measured value: the extent
             to which the solver is an imperfect description of the site (unresolved
             processes, geometry, boundary conditions). This is a different thing from
@@ -180,6 +351,15 @@ class HydroSimulations(ABC):
             ``include_surrogate_error``, which only accounts for the surrogate's
             approximation of the solver, never for the solver's own error. Defaults
             to 0.0, so it changes nothing until a value can be defended.
+
+            Each of the three relative terms is either one share for every calibration
+            target or a dict with one share per target, e.g.
+            ``{"WATER DEPTH": 0.10, "FREE SURFACE": 0.0}``; a target the dict does not
+            name gets 0. A single number is not applied to a target measured from a
+            datum (water level, bed elevation, temperature, see
+            :data:`INTERVAL_SCALE_TARGETS`), whose error comes from its
+            ``<target>_ERROR`` column alone. See :func:`relative_error_shares`. The
+            shares per target are stored in ``relative_error_shares``.
         *args : tuple, optional
             Additional positional arguments.
         **kwargs : dict, optional
@@ -324,6 +504,7 @@ class HydroSimulations(ABC):
         self.num_extraction_quantities = None
         self.observations = None
         self.measurement_errors = None
+        self.relative_error_shares = None
         self.variances = None
         self.calibration_pts_df = None
         self.user_collocation_points = None
@@ -338,6 +519,8 @@ class HydroSimulations(ABC):
                 calibration_pts_file_path, calibration_quantities, extraction_quantities,
                 gpe_error=self.gpe_error, measurement_error=self.measurement_error,
                 model_structural_error=self.model_structural_error)
+            if complete_bal_mode or only_bal_mode:
+                self._require_positive_variances()
 
         self.asr_dir = os.path.join(res_dir, results_folder_name(calibration_case))
         self.calibration_folder = os.path.join(self.asr_dir,"calibration-data","_".join(self.calibration_quantities))
@@ -526,6 +709,12 @@ class HydroSimulations(ABC):
         """
         Reads calibration point data and constructs observation variances.
 
+        Each relative term is a share of the measured value, one for every calibration
+        target or a dict with one per target (:func:`relative_error_shares`). A single
+        number is not applied to a target measured from a datum (an elevation or a
+        temperature): 0.10 of a water level of 816 m a.s.l. would be an error of 82 m.
+        The shares per target are stored in ``self.relative_error_shares``.
+
         Total variance is computed as::
 
             variance = (measurement_error**2 + gpe_error**2
@@ -536,7 +725,8 @@ class HydroSimulations(ABC):
         emulator uncertainty to be counted twice:
 
         - ``measurement_error``: the instrument or campaign is imprecise. A fraction
-          of the measured value.
+          of the measured value (of a target measured from a natural zero, unless a
+          dict says otherwise).
         - ``gpe_error``: flat stand-in for the emulator's own uncertainty, a fraction
           of the measured value. Leave at 0.0 while the driver runs with
           ``include_surrogate_error=True``, which supplies the real per-prediction
@@ -583,9 +773,20 @@ class HydroSimulations(ABC):
 
         abs_observations_2d = np.abs(observations_2d)
 
-        measurement_errors_2d = abs_observations_2d * measurement_error
-        gpe_errors_2d = abs_observations_2d * gpe_error
-        structural_errors_2d = abs_observations_2d * model_structural_error
+        # One share per calibration target, i.e. per column of observations_2d. A single number used to apply to every target, also to a water level in m a.s.l.
+        shares = {
+            term: relative_error_shares(term, value, calibration_quantities, extraction_quantities)
+            for term, value in (("gpe_error", gpe_error), ("measurement_error", measurement_error),
+                                ("model_structural_error", model_structural_error))
+        }
+        self.relative_error_shares = {
+            term: dict(zip(calibration_quantities, (float(share) for share in values)))
+            for term, values in shares.items()
+        }
+
+        measurement_errors_2d = abs_observations_2d * shares["measurement_error"][None, :]
+        gpe_errors_2d = abs_observations_2d * shares["gpe_error"][None, :]
+        structural_errors_2d = abs_observations_2d * shares["model_structural_error"][None, :]
 
         observations = observations_2d.flatten().reshape(1, -1)
 
@@ -619,6 +820,34 @@ class HydroSimulations(ABC):
             n_extraction_quantities
         )
 
+
+    def _require_positive_variances(self):
+        """Refuse an observation without variance before the first simulation.
+
+        Every likelihood divides by the variance and takes its logarithm. A variance of 0 comes from a measured value that gets no relative error (it is 0, the relative terms are 0, or it is measured from a datum, to which a single relative share is not applied) and a ``<target>_ERROR`` of 0. :class:`~hydroBayesCal.surrogate.bal_functions.BayesianInference` refuses it as well, but only after the initial design has been simulated.
+
+        Raises
+        ------
+        ValueError
+            Naming the calibration points and targets whose variance is not positive.
+        """
+        variances = np.asarray(self.variances, dtype=float).ravel()
+        bad = np.flatnonzero(variances <= 0.0)
+        if not bad.size:
+            return
+        targets = list(self.calibration_quantities)
+        points = (list(self.calibration_pts_df["Point"]) if "Point" in getattr(self.calibration_pts_df, "columns", [])
+                  else list(range(1, variances.size // len(targets) + 1)))
+        entries = [f"{points[i // len(targets)]} ({targets[i % len(targets)]})" for i in bad]
+        on_datum = sorted({targets[i % len(targets)] for i in bad if is_interval_scale(targets[i % len(targets)])})
+        hint = (f" {', '.join(on_datum)} {'is' if len(on_datum) == 1 else 'are'} measured from a datum and get no share "
+                f"of a single relative error term, so {'its' if len(on_datum) == 1 else 'their'} error has to come from "
+                f"the <target>_ERROR column." if on_datum else "")
+        raise ValueError(
+            f"The observation variance is 0 at {len(entries)} calibration point(s): "
+            f"{', '.join(entries[:10])}{' ...' if len(entries) > 10 else ''}. Each needs a positive <target>_ERROR in the "
+            f"calibration-points file (the measurement uncertainty in physical units) or a relative error share for "
+            f"its target.{hint}")
 
     @staticmethod
     def read_data(results_folder, file_name):
