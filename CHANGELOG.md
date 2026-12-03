@@ -4,6 +4,26 @@ All notable changes to HydroBayesCal are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.16.0] - 2026-12-03
+
+**Results change** for calibrations with a calibration target measured from a datum (water level, bed elevation, temperature): a single relative error share, such as the default `measurement_error = 0.10`, is no longer applied to it, so its error comes from its `<target>_ERROR` column alone. Other calibrations keep their likelihood; their prior sample is now seeded, so a run repeats with the seed it logs and stores.
+
+### Added
+- **Seeded calibration**: `sampling['random_seed']` seeds every random draw of a calibration: a `random` or `latin_hypercube` initial design, the prior sample on which the adaptive gate judges the initial design, the prior sample of the calibration (the random parameter sets on which the surrogate is evaluated, out of which the posterior is accepted and the active-learning runs are picked), rejection sampling, Bayesian weighting and the utility of the candidates. The drivers seed in `main()`, before the initial design (`bal_functions.seed_calibration`). Without a seed one is drawn, logged (`Random seed N ...`) and stored as `random_seed` in `BAL_dictionary.pkl`, so any calibration can be repeated; before, every run drew another prior sample. A restart (`only_bal_mode`) without a seed reuses the stored one. Every group of candidates scored in a worker process gets its own seed drawn from the seeded generator, so the active-learning runs repeat with any `bal_n_jobs`. A seed that is not an integer in [0, 2**32) is refused before any simulation runs. All drivers and the three configuration templates.
+- **Relative error per calibration target**: `calibration['measurement_error']`, `gpe_error` and `model_structural_error` take a dict with one share per calibration target, e.g. `{'WATER DEPTH': 0.10, 'SCALAR VELOCITY': 0.15}`, besides one number for all. Keys are matched without regard to case, underscores and a trailing period; a target the dict does not name gets 0; a key that names neither a calibration nor an extraction quantity, and a share that is negative, not finite or not a number, are refused when the model is set up, before any simulation. The shares per target are stored as `relative_error_shares` on the model (`hysim.relative_error_shares`), and the log line `Bayesian inference: ...` lists them. All bindings, multiflow included.
+- `docs/workflow.rst`: section "Where the parameter sets come from".
+
+### Changed
+- **A single relative error share is no longer applied to calibration targets measured from a datum**: `FREE SURFACE`, `WATER LEVEL`, `BOTTOM`, `BED ELEVATION`, `BED LEVEL`, `ELEVATION Z`, `TEMPERATURE`, `WATER TEMPERATURE` (`hysim.INTERVAL_SCALE_TARGETS`). Their error comes from the `<target>_ERROR` column alone, and a warning names them. The default `measurement_error = 0.10` gave a water level of 816 m a.s.l. an error of 82 m, which took the water level out of the likelihood; a temperature near 0 degrees Celsius got no relative error at all. A calibration with such a target gets a narrower likelihood for it than with 1.15; to keep a share, give it in a dict (with a warning).
+- The log line of every active-learning run says where it comes from: `Next full-model run: [...], the best of N candidate parameter sets of the prior sample by the utility 'dkl' (utility only). Candidates are taken from the prior sample, not from the posterior.` It read "The new collocation point after rejection sampling is ...", although the point is not drawn by rejection sampling.
+- With `max_runs` equal to `init_runs` the log states that there is no active learning, instead of describing how it would select points.
+- The agreement check names its two states by their source: "before calibration (32 full-model runs of the initial design over the prior ranges)" and "after calibration (488 surrogate predictions at the posterior samples)", instead of "ensemble members" for both.
+
+### Fixed
+- `init_runs` larger than `max_runs` (with `complete_bal_mode`) is refused when the model is set up. It used to run the whole initial design and then fail in `run_bal_model` with "negative dimensions are not allowed". The mode table of `HydroSimulations` named the condition for active learning after a restart the wrong way round (`init_runs > max_runs`).
+- An observation variance of 0 (a measured value without a relative error share and a `<target>_ERROR` of 0) is refused when the model is set up for a calibration, naming the calibration points and targets. Only the inference refused it, after the initial design had been simulated, although the documentation said it was refused before the first simulation. A water level whose variance came from the share of 1.15 alone now ends up here, with a hint to fill its `_ERROR` column.
+- `docs/usage-telemac-multiflow.rst` no longer says that the prediction builds a dense `prior_samples x prior_samples` covariance per location: it runs in pieces since `PREDICTION_BUDGET`.
+
 ## [1.15.0] - 2026-11-20
 
 ### Added

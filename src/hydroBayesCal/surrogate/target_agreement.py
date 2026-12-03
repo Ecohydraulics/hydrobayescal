@@ -65,6 +65,12 @@ STATE_LABELS = {
     "post": "after calibration",
 }
 
+#: What each state is made of, for the log: the two come from different sources.
+STATE_SOURCES = {
+    "pre": "full-model runs of the initial design over the prior ranges",
+    "post": "surrogate predictions at the posterior samples",
+}
+
 
 def _quantity_columns(values, n_quantities, index):
     """Columns of calibration target ``index`` from an interleaved array.
@@ -82,7 +88,8 @@ def measurement_error_bars(complex_model):
     """Per-observation measurement uncertainty for the error bars of the agreement plot.
 
     ``HydroSimulations.measurement_errors`` holds only the relative term
-    (``measurement_error`` times the absolute measured value). The measured fluctuations
+    (the ``measurement_error`` share of the target times the absolute measured value,
+    see :func:`~hydroBayesCal.hysim.relative_error_shares`). The measured fluctuations
     of a campaign, e.g. the standard deviation of a velocity record, come from the
     ``<TARGET>_ERROR`` columns of the calibration-points CSV and are in physical units.
     Both describe the measurement rather than the model, so the error bar is their
@@ -443,7 +450,8 @@ def log_target_agreement(diagnosis, logger_obj=None):
         state = diagnosis.get("states", {}).get(key)
         if not state:
             continue
-        log.info(f"  {state['label']} ({state['n_members']} ensemble members):")
+        log.info(f"  {state['label']} ({state['n_members']} "
+                 f"{STATE_SOURCES.get(key, 'ensemble members')}):")
         for name, target in state["targets"].items():
             log.info(f"    {name}: {target['message']}")
 

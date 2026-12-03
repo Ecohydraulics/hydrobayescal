@@ -556,6 +556,18 @@ With the initial model setup and the measurement points, the Bayesian model opti
    * Run the complex model (i.e., TELEMAC) with the best-performing calibration parameter values.
 4.  Repeat the process until the maximum number of iterations or a convergence in BME/RE is reached. Consider trying more iteration steps, other calibration parameters, or other value ranges if the calibration results in physical non-sense combinations.
 
+Where the parameter sets come from
+++++++++++++++++++++++++++++++++++
+
+* **Initial runs** of the full model: the design of ``parameter_sampling_method`` over the prior ranges (by default a scrambled Sobol sequence), or the user's collocation points.
+* **Prior sample**: ``prior_samples`` random parameter sets from the prior distribution, drawn once per start of the driver with the seed ``sampling['random_seed']`` (which also seeds a ``random`` or ``latin_hypercube`` initial design). The surrogate is evaluated on it.
+* **Posterior**: the part of the prior sample that rejection sampling accepts (with ``'bayesian_weighting'``, a weighted resample of it). New full-model runs are never drawn from it.
+* **Active-learning runs** of the full model: each one is the best of the first ``mc_samples_al`` unused points of the prior sample. By default (``bal_exploration_tradeoff = 'auto'``) the best is the one with the highest utility; once the posterior shows more than one mode, half of the score is the utility and half the distance from the runs already made. If the utility cannot tell the candidates apart (it is zero for all of them, or could not be computed), the candidate farthest from the runs already made is taken. The runs gather where the posterior is because the utility favors parameter sets whose predictions come close to the measurements, not because they are drawn from the posterior.
+
+The log names the source of each: one line ``Prior sample: ... random seed N`` and one line ``Next full-model run: ...`` per iteration. With ``max_runs`` equal to ``init_runs`` there is no active learning, and the log says so. Without ``random_seed``, every calibration draws another prior sample, so the posterior, its credible intervals and the next runs differ by the sampling noise. The seed that was drawn is logged (``Random seed N ...``) and stored as ``random_seed`` in ``BAL_dictionary.pkl``; setting it repeats the calibration, whatever ``bal_n_jobs`` is, because every group of candidates that a worker process scores gets a seed of its own drawn from it. A restart (``only_bal_mode``) without ``random_seed`` reuses the seed stored in ``BAL_dictionary.pkl``, so it works on the prior sample of the calibration it continues; set ``random_seed`` to draw another one. A seed has to be an integer in ``[0, 2**32)`` and is checked before any simulation runs.
+
+The closing agreement check compares two different things with the measurements: "before calibration" are the full-model runs of the initial design over the prior ranges, "after calibration" are surrogate predictions at the posterior samples. A target agrees when its mean residual and its RMSE stay within the larger of the deadband (2 % of the mean measured value) and the mean measurement uncertainty, which includes ``calibration['measurement_error']`` times the measured value.
+
 Staying out of a local maximum
 +++++++++++++++++++++++++++++++
 
@@ -825,7 +837,7 @@ emulator is unsure about is not treated as if it had been simulated exactly. Thi
 also what the active-learning utility has always done, so the inference and the point
 selection now make the same assumption.
 
-The observation variance is built from three *relative* terms, each a fraction of every
+The observation variance is built from three *relative* terms, each a fraction of the
 measured value, plus the absolute ``<target>_ERROR`` column of the calibration-points
 file:
 
@@ -851,6 +863,30 @@ file:
        **not** supplied by ``include_surrogate_error``, which only ever accounts for
        the surrogate's approximation of the solver, never for the solver's own error.
        Set it if you can defend a value.
+
+Each relative term is one number for every calibration target, or a dict with one share
+per target:
+
+.. code-block:: python
+
+   calibration['measurement_error'] = {'WATER DEPTH': 0.10, 'SCALAR VELOCITY': 0.15}
+
+The keys are matched without regard to case, underscores and a trailing period, a target
+the dict does not name gets 0, and a key that names neither a calibration nor an
+extraction quantity is refused before the first simulation, so a misspelt target cannot
+silently lose its error.
+
+A share of the measured value is an error only for a target measured from a natural zero
+(water depth, velocity, turbulent kinetic energy). A target measured from a datum has
+none: 0.10 of a water level of 816 m a.s.l. is 82 m, which takes the water level out of
+the calibration, and a temperature near 0 degrees Celsius would get no error at all. A
+single number is therefore **not applied** to ``FREE SURFACE``, ``WATER LEVEL``,
+``BOTTOM``, ``BED ELEVATION``, ``BED LEVEL``, ``ELEVATION Z``, ``TEMPERATURE`` and
+``WATER TEMPERATURE`` (``hysim.INTERVAL_SCALE_TARGETS``); their error comes from the
+``<target>_ERROR`` column alone, in physical units, and a warning says so. Releases up to
+1.15 applied it. A dict can still give such a target a share, with a warning. The log
+line ``Bayesian inference: ...`` of every run lists the shares, and the targets whose
+share differs from the others.
 
 A measured value of zero has no relative error, so it needs a non-zero ``<target>_ERROR``; an observation without variance is refused before the first simulation. A calibration target that comes out the same in every run at a calibration point, such as the water depth at a point that stays dry, does not stop the emulator: the emulator returns that value there without emulator uncertainty, and the log names the point once. Such a point carries no information on the calibration parameters and is better removed from the calibration-points file.
 
@@ -906,7 +942,7 @@ column per calibration state:
 Each panel scatters the modeled values (y-axis) against the measured ones (x-axis) as
 open black circles, with the measurement uncertainty as horizontal error bars, against
 the 45-degree line of perfect agreement. The error bar is the quadratic sum of the
-relative ``calibration['measurement_error']`` and the absolute ``<target>_ERROR`` column
+relative ``calibration['measurement_error']`` (the share of that target) and the absolute ``<target>_ERROR`` column
 of the calibration-points file, i.e. the measurement side of the error budget only:
 ``gpe_error`` and ``model_structural_error`` describe the model and have no business on
 a measured value.

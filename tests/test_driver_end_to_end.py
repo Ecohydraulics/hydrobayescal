@@ -102,10 +102,11 @@ def _calibrate(driver_name, folder, quantities, multitask_selection, dry_point=F
     extraction = dict(output_extraction_time="index", n_last=3) if driver_name == "bal_telemac" else {}
     points, outputs = driver.run_complex_model(
         complex_model=model, experiment_design=design, adaptive_init_runs=False, **extraction)
+    bal_options.setdefault("bal_n_jobs", 1)
     driver.run_bal_model(
         collocation_points=points, model_outputs=outputs, complex_model=model,
         experiment_design=design, eval_steps=1, prior_samples=300, mc_samples_al=30,
-        mc_exploration=60, gp_library=gp_library, bal_n_jobs=1, **extraction, **bal_options)
+        mc_exploration=60, gp_library=gp_library, **extraction, **bal_options)
 
     with open(pathlib.Path(model.calibration_folder) / "BAL_dictionary.pkl", "rb") as handle:
         return model, pickle.load(handle)
