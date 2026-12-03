@@ -4,7 +4,9 @@ All notable changes to HydroBayesCal are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.16.0] - 2026-12-03
+
+**Results change** for calibrations with a calibration target measured from a datum (water level, bed elevation, temperature): a single relative error share, such as the default `measurement_error = 0.10`, is no longer applied to it, so its error comes from its `<target>_ERROR` column alone. Other calibrations keep their likelihood; their prior sample is now seeded, so a run repeats with the seed it logs and stores.
 
 ### Added
 - **Seeded calibration**: `sampling['random_seed']` seeds every random draw of a calibration: a `random` or `latin_hypercube` initial design, the prior sample on which the adaptive gate judges the initial design, the prior sample of the calibration (the random parameter sets on which the surrogate is evaluated, out of which the posterior is accepted and the active-learning runs are picked), rejection sampling, Bayesian weighting and the utility of the candidates. The drivers seed in `main()`, before the initial design (`bal_functions.seed_calibration`). Without a seed one is drawn, logged (`Random seed N ...`) and stored as `random_seed` in `BAL_dictionary.pkl`, so any calibration can be repeated; before, every run drew another prior sample. A restart (`only_bal_mode`) without a seed reuses the stored one. Every group of candidates scored in a worker process gets its own seed drawn from the seeded generator, so the active-learning runs repeat with any `bal_n_jobs`. A seed that is not an integer in [0, 2**32) is refused before any simulation runs. All drivers and the three configuration templates.
