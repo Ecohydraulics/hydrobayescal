@@ -4,6 +4,21 @@ All notable changes to HydroBayesCal are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Seeded calibration**: `sampling['random_seed']` seeds every random draw of a calibration: a `random` or `latin_hypercube` initial design, the prior sample on which the adaptive gate judges the initial design, the prior sample of the calibration (the random parameter sets on which the surrogate is evaluated, out of which the posterior is accepted and the active-learning runs are picked), rejection sampling, Bayesian weighting and the utility of the candidates. The drivers seed in `main()`, before the initial design (`bal_functions.seed_calibration`). Without a seed one is drawn, logged (`Random seed N ...`) and stored as `random_seed` in `BAL_dictionary.pkl`, so any calibration can be repeated; before, every run drew another prior sample. A restart (`only_bal_mode`) without a seed reuses the stored one. Every group of candidates scored in a worker process gets its own seed drawn from the seeded generator, so the active-learning runs repeat with any `bal_n_jobs`. A seed that is not an integer in [0, 2**32) is refused before any simulation runs. All drivers and the three configuration templates.
+- `docs/workflow.rst`: section "Where the parameter sets come from".
+
+### Changed
+- The log line of every active-learning run says where it comes from: `Next full-model run: [...], the best of N candidate parameter sets of the prior sample by the utility 'dkl' (utility only). Candidates are taken from the prior sample, not from the posterior.` It read "The new collocation point after rejection sampling is ...", although the point is not drawn by rejection sampling.
+- With `max_runs` equal to `init_runs` the log states that there is no active learning, instead of describing how it would select points.
+- The agreement check names its two states by their source: "before calibration (32 full-model runs of the initial design over the prior ranges)" and "after calibration (488 surrogate predictions at the posterior samples)", instead of "ensemble members" for both.
+
+### Fixed
+- `init_runs` larger than `max_runs` (with `complete_bal_mode`) is refused when the model is set up. It used to run the whole initial design and then fail in `run_bal_model` with "negative dimensions are not allowed". The mode table of `HydroSimulations` named the condition for active learning after a restart the wrong way round (`init_runs > max_runs`).
+- `docs/usage-telemac-multiflow.rst` no longer says that the prediction builds a dense `prior_samples x prior_samples` covariance per location: it runs in pieces since `PREDICTION_BUDGET`.
+
 ## [1.15.0] - 2026-11-20
 
 ### Added
