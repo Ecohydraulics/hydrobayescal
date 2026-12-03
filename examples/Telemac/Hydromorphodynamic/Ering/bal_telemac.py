@@ -21,6 +21,7 @@ from hydroBayesCal.surrogate.gpe_skl import *
 from hydroBayesCal.surrogate.gpe_gpytorch import *
 from hydroBayesCal.surrogate.hydraulic_mean import check_gp_mean, driver_trend_features
 from hydroBayesCal.function_pool import *
+from hydroBayesCal.hysim import largest_relative_share, relative_error_summary
 from hydroBayesCal.surrogate.posterior_analysis import ITERATION_KEYS, record_iteration
 from hydroBayesCal.surrogate.target_agreement import finalize_target_agreement
 from hydroBayesCal.surrogate.initial_design import (
@@ -327,12 +328,10 @@ def run_bal_model(collocation_points,
     logger.info(f"<<< Will run ({n_iter + 1}) GP training iterations and ({n_evals}) GP evaluations. >>> ")
     # Logged unconditionally so an archived logfile.log records which likelihood
     # convention produced its numbers.
-    _gpe_error = getattr(complex_model, 'gpe_error', 0.0)
+    # The largest share over the calibration targets: a term may give each target a share of its own.
+    _gpe_error = largest_relative_share(complex_model, 'gpe_error')
     logger.info(f"Bayesian inference: include_surrogate_error={include_surrogate_error}, "
-                f"gpe_error={_gpe_error:.3f}, "
-                f"measurement_error={getattr(complex_model, 'measurement_error', 0.10):.3f}, "
-                f"model_structural_error="
-                f"{getattr(complex_model, 'model_structural_error', 0.0):.3f}.")
+                f"{relative_error_summary(complex_model)}.")
     if include_surrogate_error and _gpe_error:
         logger_warn.warning(
             f"include_surrogate_error is on while gpe_error is {_gpe_error:.3f}: the "

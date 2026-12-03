@@ -74,8 +74,14 @@ calibration = {
     # Quantities used for BAL calibration - must match columns in measurements.csv
     'calibration_quantities': ["WATER DEPTH"],
 
-    # Three relative error terms, each a fraction of every measured value, added to
-    # the observation variance alongside the absolute <target>_ERROR column:
+    # Three relative error terms, each a fraction of the measured value, added to
+    # the observation variance alongside the absolute <target>_ERROR column. Each is
+    # one number for every calibration target, or a dict with one per target, e.g.
+    # 'measurement_error': {'WATER DEPTH': 0.10, 'SCALAR VELOCITY': 0.15}
+    # (a target the dict does not name gets 0). A number is not applied to targets
+    # measured from a datum (FREE SURFACE, WATER LEVEL, BOTTOM, BED ELEVATION,
+    # TEMPERATURE): 0.10 of 816 m a.s.l. would be 82 m. Their error comes from the
+    # <target>_ERROR column alone.
     #   measurement_error       the instrument/campaign is imprecise.
     #   gpe_error               flat stand-in for the emulator's own uncertainty.
     #                           Leave at 0.0 while include_surrogate_error is True:

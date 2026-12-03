@@ -4,6 +4,17 @@ All notable changes to HydroBayesCal are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Relative error per calibration target**: `calibration['measurement_error']`, `gpe_error` and `model_structural_error` take a dict with one share per calibration target, e.g. `{'WATER DEPTH': 0.10, 'SCALAR VELOCITY': 0.15}`, besides one number for all. Keys are matched without regard to case, underscores and a trailing period; a target the dict does not name gets 0; a key that names neither a calibration nor an extraction quantity, and a share that is negative, not finite or not a number, are refused when the model is set up, before any simulation. The shares per target are stored as `relative_error_shares` on the model (`hysim.relative_error_shares`), and the log line `Bayesian inference: ...` lists them. All bindings, multiflow included.
+
+### Changed
+- **A single relative error share is no longer applied to calibration targets measured from a datum**: `FREE SURFACE`, `WATER LEVEL`, `BOTTOM`, `BED ELEVATION`, `BED LEVEL`, `ELEVATION Z`, `TEMPERATURE`, `WATER TEMPERATURE` (`hysim.INTERVAL_SCALE_TARGETS`). Their error comes from the `<target>_ERROR` column alone, and a warning names them. The default `measurement_error = 0.10` gave a water level of 816 m a.s.l. an error of 82 m, which took the water level out of the likelihood; a temperature near 0 degrees Celsius got no relative error at all. A calibration with such a target gets a narrower likelihood for it than with 1.15; to keep a share, give it in a dict (with a warning).
+
+### Fixed
+- An observation variance of 0 (a measured value without a relative error share and a `<target>_ERROR` of 0) is refused when the model is set up for a calibration, naming the calibration points and targets. Only the inference refused it, after the initial design had been simulated, although the documentation said it was refused before the first simulation. A water level whose variance came from the share of 1.15 alone now ends up here, with a hint to fill its `_ERROR` column.
+
 ## [1.15.0] - 2026-11-20
 
 ### Added

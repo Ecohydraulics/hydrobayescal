@@ -82,7 +82,8 @@ def measurement_error_bars(complex_model):
     """Per-observation measurement uncertainty for the error bars of the agreement plot.
 
     ``HydroSimulations.measurement_errors`` holds only the relative term
-    (``measurement_error`` times the absolute measured value). The measured fluctuations
+    (the ``measurement_error`` share of the target times the absolute measured value,
+    see :func:`~hydroBayesCal.hysim.relative_error_shares`). The measured fluctuations
     of a campaign, e.g. the standard deviation of a velocity record, come from the
     ``<TARGET>_ERROR`` columns of the calibration-points CSV and are in physical units.
     Both describe the measurement rather than the model, so the error bar is their
