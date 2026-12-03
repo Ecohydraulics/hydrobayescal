@@ -53,6 +53,7 @@ from bal_telemac import (  # noqa: E402  (reuses the stock driver logic)
 )
 from hydroBayesCal.function_pool import *  # noqa: E402,F401,F403 - logger
 from hydroBayesCal.surrogate.hydraulic_mean import check_gp_mean
+from hydroBayesCal.surrogate.bal_functions import seed_calibration  # noqa: E402
 from hydroBayesCal.telemac.multiflow_telemac import MultiflowTelemacModel  # noqa: E402
 
 
@@ -113,6 +114,12 @@ def main():
     check_gp_mean(config.sampling.get("gp_mean", "constant"))
 
     multiflow_model = build_multiflow_model(config)
+
+    # Seeded before the initial design draws anything (a random or Latin hypercube design, the prior sample of the adaptive gate). A restart without a configured seed reuses the one its calibration stored.
+    random_seed = seed_calibration(
+        config.sampling.get("random_seed", None),
+        restart_dictionary=(os.path.join(multiflow_model.calibration_folder, "BAL_dictionary.pkl")
+                            if multiflow_model.only_bal_mode else None))
 
     exp_design = setup_experiment_design(
         complex_model=multiflow_model,
@@ -178,6 +185,7 @@ def main():
         bal_n_jobs=config.sampling.get("bal_n_jobs", -1),
         tp_normalization=config.sampling.get("tp_normalization", True),
         gp_mean=config.sampling.get("gp_mean", "constant"),
+        random_seed=random_seed,
     )
 
 

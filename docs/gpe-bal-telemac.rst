@@ -255,6 +255,10 @@ Parameters
     The number of samples drawn from the prior distribution (prior pool).
     Default is ``10,000``.
 
+**random_seed** : int or None, optional
+    Seed of the prior sample and of the other random draws (a ``random`` or ``latin_hypercube`` initial design, rejection sampling, Bayesian weighting, the utility of the candidates), ``sampling['random_seed']``. An integer in ``[0, 2**32)``, checked before any simulation runs.
+    Default is ``None``: a new seed is drawn, logged and stored as ``random_seed`` in ``BAL_dictionary.pkl``. Give that value to repeat a calibration, with any ``bal_n_jobs``. A restart (``only_bal_mode``) without a seed reuses the stored one.
+
 **mc_samples_al** : int, optional
     The number of Monte Carlo samples used for the Bayesian inference process (taken from prior pool).
     Default is ``5,000``.
