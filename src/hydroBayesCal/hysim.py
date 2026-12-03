@@ -327,7 +327,7 @@ class HydroSimulations(ABC):
             True              | False                           | Complete surrogate-assisted calibration
             False             | False                           | Only initial runs (no surrogate model)
             True              | True, with init_runs = max_runs | Surrogate construction with predefined runs (no BAL)
-            True              | True, with init_runs > max_runs | Surrogate construction + Bayesian Active Learning
+            True              | True, with init_runs < max_runs | Surrogate construction + Bayesian Active Learning
         validation : bool, optional (Default: False)
             If True, creates output files (inputs and outputs) corresponding to validation process.
         calibration_case : str, optional (Default: None)
@@ -475,6 +475,12 @@ class HydroSimulations(ABC):
         self.max_runs = max_runs
         self.complete_bal_mode = complete_bal_mode
         self.only_bal_mode = only_bal_mode
+        # max_runs counts the initial design as well, so a calibration with more initial runs has a negative number of active-learning iterations. The drivers failed on it ("negative dimensions are not allowed") only after the initial design had been simulated.
+        if complete_bal_mode and init_runs is not None and max_runs is not None and int(init_runs) > int(max_runs):
+            raise ValueError(
+                f"sampling['init_runs'] = {init_runs} exceeds sampling['max_runs'] = {max_runs}. max_runs is the "
+                f"total number of full-model runs, initial design included: set max_runs > init_runs for active "
+                f"learning, or max_runs = init_runs for a surrogate of the initial design alone.")
         self.delete_complex_outputs=delete_complex_outputs
         self.validation=validation
         self.calibration_case = calibration_case

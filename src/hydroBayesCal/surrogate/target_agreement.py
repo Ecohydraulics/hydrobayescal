@@ -65,6 +65,12 @@ STATE_LABELS = {
     "post": "after calibration",
 }
 
+#: What each state is made of, for the log: the two come from different sources.
+STATE_SOURCES = {
+    "pre": "full-model runs of the initial design over the prior ranges",
+    "post": "surrogate predictions at the posterior samples",
+}
+
 
 def _quantity_columns(values, n_quantities, index):
     """Columns of calibration target ``index`` from an interleaved array.
@@ -444,7 +450,8 @@ def log_target_agreement(diagnosis, logger_obj=None):
         state = diagnosis.get("states", {}).get(key)
         if not state:
             continue
-        log.info(f"  {state['label']} ({state['n_members']} ensemble members):")
+        log.info(f"  {state['label']} ({state['n_members']} "
+                 f"{STATE_SOURCES.get(key, 'ensemble members')}):")
         for name, target in state["targets"].items():
             log.info(f"    {name}: {target['message']}")
 
