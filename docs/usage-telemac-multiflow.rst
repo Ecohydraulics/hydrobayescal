@@ -116,10 +116,11 @@ dominate, the joint likelihood (HydroBayesCal weights each point by
 ``1 / variance``).
 
 **Memory.** The surrogate is predicted at ``sampling['prior_samples']`` points
-by building a dense ``prior_samples x prior_samples`` covariance **per
-location** in gpytorch. Large values (e.g. 25000) can exhaust RAM on modest
-machines; a low-dimensional parameter posterior needs only a few thousand
-samples.
+in pieces (``PREDICTION_BUDGET`` in ``surrogate/gpe_gpytorch.py``), so the
+memory of the prediction no longer grows with the square of ``prior_samples``.
+A larger prior sample still costs
+time in the inference and in the sequential design, and a low-dimensional
+parameter posterior needs only a few thousand samples.
 
 **Restarting.** Each flow writes its completed initial design to
 ``flow-<name>/auto-saved-results-HydroBayesCal/restart_data/``. Set

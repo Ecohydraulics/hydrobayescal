@@ -326,6 +326,25 @@ def test_an_unknown_surrogate_layout_is_rejected_at_construction():
         _Model(multitask_selection="variable")
 
 
+def test_more_initial_runs_than_max_runs_are_refused_before_any_run(tmp_path):
+    """max_runs counts the initial design as well; the drivers failed on a negative number of iterations only after the initial design had been simulated."""
+    from hydroBayesCal.hysim import HydroSimulations
+
+    class _Model(HydroSimulations):
+        def run_multiple_simulations(self, *args, **kwargs):
+            pass
+
+        def output_processing(self, *args, **kwargs):
+            pass
+
+    common = dict(res_dir=str(tmp_path), calibration_quantities=["WATER DEPTH"])
+    with pytest.raises(ValueError, match="init_runs.*exceeds.*max_runs"):
+        _Model(init_runs=20, max_runs=16, complete_bal_mode=True, **common)
+    # only the initial runs, or a surrogate of the initial design alone: max_runs does not limit them
+    _Model(init_runs=20, max_runs=16, complete_bal_mode=False, **common)
+    _Model(init_runs=16, max_runs=16, complete_bal_mode=True, **common)
+
+
 
 @pytest.mark.parametrize("path", CONFIGS, ids=lambda p: p.name)
 def test_plot_labels_cover_every_calibration_parameter(path):

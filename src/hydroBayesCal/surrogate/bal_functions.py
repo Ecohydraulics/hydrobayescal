@@ -2,6 +2,9 @@
 TO DO: ADD DESCRIPTION
 """
 
+import contextlib
+import pickle
+
 import numpy as np
 import scipy.stats as stats
 from scipy.linalg import block_diag
@@ -12,6 +15,9 @@ from tqdm import tqdm
 
 from hydroBayesCal.surrogate.exploration import Exploration
 from hydroBayesCal.utils.config_logging import logger, logger_warn
+
+#: Seeds of NumPy's global generator (``np.random.seed``) are integers in ``[0, SEED_LIMIT)``.
+SEED_LIMIT = 2 ** 32
 
 
 #: Set once the clipping of an indefinite emulator covariance has been reported (SequentialDesign.bayesian_active_learning).
@@ -603,12 +609,100 @@ class BayesianInference:
                 self.IE = None
 
 
+def check_random_seed(seed):
+    """``sampling['random_seed']`` as an integer, refused before any simulation runs.
+
+    NumPy refuses a seed outside ``[0, 2**32)`` only when the prior sample is drawn, which is after the initial design has been simulated, and a float such as ``1.5`` was cut to ``1`` without a word. The drivers call this through :func:`seed_calibration` before the initial design is set up.
+
+    Parameters
+    ----------
+    seed : int or None
+        ``sampling['random_seed']``.
+
+    Returns
+    -------
+    int or None
+        The seed as a Python integer, or ``None`` if none is given.
+
+    Raises
+    ------
+    ValueError
+        If the seed is not an integer in ``[0, 2**32)``.
+    """
+    if seed is None:
+        return None
+    if isinstance(seed, (bool, np.bool_)) or not isinstance(seed, (int, np.integer)):
+        raise ValueError(f"sampling['random_seed'] is {seed!r}; it has to be None or an integer in [0, 2**32).")
+    seed = int(seed)
+    if not 0 <= seed < SEED_LIMIT:
+        raise ValueError(f"sampling['random_seed'] is {seed}; it has to be None or an integer in [0, 2**32).")
+    return seed
+
+
+def stored_random_seed(dictionary_path):
+    """The random seed stored in the ``BAL_dictionary.pkl`` of an earlier calibration.
+
+    Parameters
+    ----------
+    dictionary_path : str or path-like
+        Path to ``BAL_dictionary.pkl``.
+
+    Returns
+    -------
+    int or None
+        The seed, or ``None`` if the file does not exist, cannot be read, or was written by a release that stored no seed (up to 1.15).
+    """
+    try:
+        with open(dictionary_path, "rb") as handle:
+            stored = pickle.load(handle)
+        return check_random_seed(stored.get("random_seed"))
+    except Exception:
+        # Only a convenience for restarts: whatever is wrong with the file, a new seed is drawn and logged instead.
+        return None
+
+
+def seed_calibration(seed=None, restart_dictionary=None):
+    """Seed NumPy's global generator for a calibration, before its first random draw.
+
+    The drivers call this before the initial design is set up, so that everything a calibration draws from the global generator repeats with the seed: a ``random`` or ``latin_hypercube`` initial design, the prior sample on which the adaptive gate judges the initial design, and the prior sample of the calibration with the draws that follow it (rejection sampling, Bayesian weighting, the utility of the candidates). :func:`draw_prior_sample` seeds again with the same value, so the prior sample does not depend on how many draws the initial design took, which differs between a first run and a restart.
+
+    Parameters
+    ----------
+    seed : int or None
+        ``sampling['random_seed']``, checked with :func:`check_random_seed`.
+    restart_dictionary : str or path-like, optional
+        The ``BAL_dictionary.pkl`` of the calibration that a restart (``only_bal_mode``) continues. Without a configured seed, the seed stored there is used again, so that the restart works on the prior sample of that calibration.
+
+    Returns
+    -------
+    int
+        The seed, for ``run_bal_model``.
+
+    Raises
+    ------
+    ValueError
+        If ``seed`` is not ``None`` or an integer in ``[0, 2**32)``.
+    """
+    seed = check_random_seed(seed)
+    if seed is None and restart_dictionary is not None:
+        seed = stored_random_seed(restart_dictionary)
+        if seed is not None:
+            logger.info(f"Random seed {seed}, stored by the calibration this restart continues ({restart_dictionary}), "
+                        f"so the restart works on the same prior sample. Set sampling['random_seed'] to draw another one.")
+    if seed is None:
+        seed = int(np.random.SeedSequence().entropy % SEED_LIMIT)
+        logger.info(f"Random seed {seed}, drawn because sampling['random_seed'] is None. "
+                    f"Set sampling['random_seed'] = {seed} to repeat this calibration.")
+    np.random.seed(seed)
+    return seed
+
+
 def draw_prior_sample(experiment_design, n_samples, seed=None):
     """The prior sample of a calibration and the seed it was drawn with.
 
-    The prior sample is ``n_samples`` random parameter sets from the prior ranges (``bayesvalidrox`` draws them with chaospy's ``random`` rule, from NumPy's global generator). It is not the initial design: the surrogate is evaluated on it, the posterior is the part of it that rejection sampling (or Bayesian weighting) keeps, and every active-learning run is one of its points. Without a seed, a repeated calibration or a restart draws another sample, and its posterior, credible intervals and next runs differ by the sampling noise.
+    The prior sample is ``n_samples`` random parameter sets from the prior ranges (``bayesvalidrox`` draws them with chaospy's ``random`` rule, from NumPy's global generator). It is not the initial design: the surrogate is evaluated on it, the posterior is the part of it that rejection sampling (or Bayesian weighting) keeps, and every active-learning run is one of its points. Without a seed, a repeated calibration draws another sample, and its posterior, credible intervals and next runs differ by the sampling noise.
 
-    The global generator is seeded here, so what else draws from it repeats as well: rejection sampling, Bayesian weighting and the random choice between two utility functions. The utility of the candidates is drawn in worker processes when ``sampling['bal_n_jobs']`` is not 1, and these have generators of their own, so only ``bal_n_jobs = 1`` repeats the choice of the active-learning runs exactly.
+    The global generator is seeded here on purpose, so that what draws from it afterwards repeats as well: rejection sampling, Bayesian weighting and the random choice between two utility functions. The utility of the candidates, which worker processes compute when ``sampling['bal_n_jobs']`` is not 1, is drawn with one seed per group of candidates taken from this generator (:meth:`SequentialDesign.run_sequential_design`), so the active-learning runs repeat for any ``bal_n_jobs``. A program that calls this function and relies on its own state of the global generator has to save it with ``np.random.get_state()`` before the call.
 
     Parameters
     ----------
@@ -617,16 +711,21 @@ def draw_prior_sample(experiment_design, n_samples, seed=None):
     n_samples : int
         Size of the prior sample, ``sampling['prior_samples']``.
     seed : int or None
-        ``sampling['random_seed']``. ``None`` draws a new seed, which is returned and logged, so the calibration can be repeated.
+        Seed from :func:`seed_calibration`. ``None`` draws a new seed, which is returned and logged, so the calibration can be repeated.
 
     Returns
     -------
     tuple
         ``(samples [n_samples, ndim], seed)``.
+
+    Raises
+    ------
+    ValueError
+        If ``seed`` is not ``None`` or an integer in ``[0, 2**32)``.
     """
+    seed = check_random_seed(seed)
     if seed is None:
-        seed = int(np.random.SeedSequence().entropy % 2 ** 32)
-    seed = int(seed)
+        seed = int(np.random.SeedSequence().entropy % SEED_LIMIT)
     np.random.seed(seed)
     samples = experiment_design.generate_samples(n_samples)
     logger.info(
@@ -637,8 +736,40 @@ def draw_prior_sample(experiment_design, n_samples, seed=None):
     return samples, seed
 
 
+@contextlib.contextmanager
+def _seeded_global_generator(seed):
+    """Seed NumPy's global generator for the block, and give the caller its own state back afterwards.
+
+    Used for the utility of a group of candidates. In a worker process the restored state is never used; in the main process (``bal_n_jobs = 1``) restoring it keeps the draws after the sequential design the same as with workers, so that ``bal_n_jobs`` does not change the calibration.
+    """
+    if seed is None:
+        yield
+        return
+    state = np.random.get_state()
+    np.random.seed(int(seed))
+    try:
+        yield
+    finally:
+        np.random.set_state(state)
+
+
 def new_point_message(sequential_design, new_tp, util_fun):
-    """Where the next full-model run of the sequential design comes from, in one log line."""
+    """Where the next full-model run of the sequential design comes from, in one log line.
+
+    Parameters
+    ----------
+    sequential_design : SequentialDesign
+        The sequential design after :meth:`SequentialDesign.run_sequential_design`; its ``candidates`` and ``do_tradeoff`` are read.
+    new_tp : array-like
+        The selected parameter set(s), ``[n_new_samples, ndim]``.
+    util_fun : str
+        The utility that selected it, as returned by ``run_sequential_design``: a utility name such as ``'dkl'``, ``'global_mc'`` for the space-filling fallback, or ``''`` for the next point of the Sobol sequence.
+
+    Returns
+    -------
+    str
+        The log line, naming the candidate pool and the criterion.
+    """
     point = np.array2string(np.asarray(new_tp), precision=6, separator=", ")
     candidates = getattr(sequential_design, "candidates", None)
     n_candidates = 0 if candidates is None else int(np.asarray(candidates).shape[0])
@@ -794,9 +925,11 @@ class SequentialDesign:
 
             if self.parallel and self.n_cand_groups > 1:
                 split_cand = np.array_split(all_candidates, self.n_cand_groups, axis=0)
+                # One seed per group of candidates, from the seeded global generator: worker processes have generators of their own, so the utility, which samples the emulator outputs, did not repeat with sampling['random_seed'] unless bal_n_jobs was 1.
+                group_seeds = np.random.randint(0, SEED_LIMIT, size=self.n_cand_groups, dtype=np.int64)
                 results = Parallel(n_jobs=self.n_jobs, backend=self.backend)(
                     delayed(self.run_al_functions)(exploit_method, split_cand[i], i,
-                                                   self.m_error, util_fun)
+                                                   self.m_error, util_fun, seed=int(group_seeds[i]))
                     for i in range(self.n_cand_groups))
 
                 assert len(results) == self.n_cand_groups, f"Expected {self.n_cand_groups} results, got {len(results)}"
@@ -1031,7 +1164,7 @@ class SequentialDesign:
 
         return u_j_d
 
-    def run_al_functions(self, exploit_method, candidates, index, m_error, utility_func):
+    def run_al_functions(self, exploit_method, candidates, index, m_error, utility_func, seed=None):
         """Run the utility (active-learning) function for the given method.
 
         Parameters
@@ -1049,6 +1182,10 @@ class SequentialDesign:
         utility_func : str
             Name of the utility function / active-learning criterion used to
             score each candidate set.
+        seed : int, optional
+            Seed of NumPy's global generator for the draws of the utility. The
+            caller's state of the generator is restored afterwards. ``None``
+            draws from the generator as it is.
 
         Returns
         -------
@@ -1089,24 +1226,25 @@ class SequentialDesign:
             if use_task_covariance:
                 multi_cov = self._add_variance_to_task_blocks(multi_cov, error_variance)
 
-        for idx, cand in tqdm(enumerate(candidates), ascii=True, desc='Exploring posterior in BAL Design'):
-            '''ToDo: When SM output has dictionaries for each output type'''
-            # y_mean = {key: items[idx] for key, items in y_cand.items()}
-            # y_std = {key: items[idx] for key, items in std_cand.items()}
-            y_mean = y_cand[idx, :]
-            if use_task_covariance:
-                y_std = multi_cov[idx]
-            else:
-                y_std = std_cand[idx, :]
+        with _seeded_global_generator(seed):
+            for idx, cand in tqdm(enumerate(candidates), ascii=True, desc='Exploring posterior in BAL Design'):
+                '''ToDo: When SM output has dictionaries for each output type'''
+                # y_mean = {key: items[idx] for key, items in y_cand.items()}
+                # y_std = {key: items[idx] for key, items in std_cand.items()}
+                y_mean = y_cand[idx, :]
+                if use_task_covariance:
+                    y_std = multi_cov[idx]
+                else:
+                    y_std = std_cand[idx, :]
 
-            if sampling_utility:
-                U_J_d[idx] = self.bayesian_active_learning(y_mean=y_mean, y_std=y_std,
-                                                           observations=self.observations, error=m_error,
-                                                           utility_function=utility_func)
-            else:
-                U_J_d[idx] = self.analytical_bal(y_mean=y_mean, y_std=y_std,
-                                                 observations=self.observations, error=m_error,
-                                                 utility_function=utility_func)
+                if sampling_utility:
+                    U_J_d[idx] = self.bayesian_active_learning(y_mean=y_mean, y_std=y_std,
+                                                               observations=self.observations, error=m_error,
+                                                               utility_function=utility_func)
+                else:
+                    U_J_d[idx] = self.analytical_bal(y_mean=y_mean, y_std=y_std,
+                                                     observations=self.observations, error=m_error,
+                                                     utility_function=utility_func)
 
         return index, U_J_d
 

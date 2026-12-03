@@ -36,6 +36,7 @@ from bal_openfoam import (  # noqa: E402  (reuses the stock driver logic)
 )
 from hydroBayesCal.function_pool import *  # noqa: E402,F401,F403 - logger
 from hydroBayesCal.surrogate.hydraulic_mean import check_gp_mean  # noqa: E402
+from hydroBayesCal.surrogate.bal_functions import seed_calibration  # noqa: E402
 from hydroBayesCal.openfoam.multiflow_openfoam import MultiflowOpenFOAMModel  # noqa: E402
 
 
@@ -105,6 +106,12 @@ def main():
         config, only_bal_mode=flag(args.only_bal_mode),
         complete_bal_mode=flag(args.complete_bal_mode))
 
+    # Seeded before the initial design draws anything (a random or Latin hypercube design, the prior sample of the adaptive gate). A restart without a configured seed reuses the one its calibration stored.
+    random_seed = seed_calibration(
+        config.sampling.get("random_seed", None),
+        restart_dictionary=(os.path.join(multiflow_model.calibration_folder, "BAL_dictionary.pkl")
+                            if multiflow_model.only_bal_mode else None))
+
     exp_design = setup_experiment_design(
         complex_model=multiflow_model,
         tp_selection_criteria=config.sampling["tp_selection_criteria"],
@@ -137,7 +144,7 @@ def main():
         bal_n_jobs=config.sampling.get("bal_n_jobs", -1),
         tp_normalization=config.sampling.get("tp_normalization", True),
         gp_mean=config.sampling.get("gp_mean", "constant"),
-        random_seed=config.sampling.get("random_seed", None),
+        random_seed=random_seed,
     )
 
 

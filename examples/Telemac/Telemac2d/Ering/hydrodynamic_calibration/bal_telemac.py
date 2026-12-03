@@ -17,7 +17,7 @@ import bayesvalidrox as bvr
 # Import own scripts
 from hydroBayesCal.telemac.control_telemac import TelemacModel
 from hydroBayesCal.surrogate.bal_functions import (BayesianInference, SequentialDesign, draw_prior_sample,
-                                                    new_point_message)
+                                                    new_point_message, seed_calibration)
 from hydroBayesCal.surrogate.gpe_skl import *
 from hydroBayesCal.surrogate.gpe_gpytorch import *
 from hydroBayesCal.surrogate.hydraulic_mean import check_gp_mean, driver_trend_features
@@ -274,7 +274,7 @@ def run_bal_model(collocation_points,
         Mean function of the gpytorch emulators, see :mod:`~hydroBayesCal.surrogate.hydraulic_mean`. ``"constant"`` (default) is the mean function of releases up to 1.13. ``"hydraulic"`` adds a trend whose shape follows the physics of every calibration parameter (bed friction law, wall roughness ``ks``, k-ε coefficient ``Cmu``) and is linear in the other parameters; ``"linear"`` a linear trend in all of them. Either trend also switches on ``tp_normalization``. ``sampling['gp_mean']`` in the configuration. Not used by the scikit-learn emulator.
 
     random_seed : int or None
-        Seed of the prior sample and of the other random draws of the calibration, ``sampling['random_seed']``. ``None`` (default) draws a new seed and logs it, and stores it as ``bayesian_dict['random_seed']``; give that value to repeat the calibration. See :func:`~hydroBayesCal.surrogate.bal_functions.draw_prior_sample`.
+        Seed of the prior sample and of the other random draws of the calibration, stored as ``bayesian_dict['random_seed']``. ``main()`` resolves ``sampling['random_seed']`` with :func:`~hydroBayesCal.surrogate.bal_functions.seed_calibration` before the initial design and passes the result. ``None`` (default) draws a new seed and logs it; give that value to repeat the calibration. See :func:`~hydroBayesCal.surrogate.bal_functions.draw_prior_sample`.
 
     Returns
     -------
@@ -792,6 +792,12 @@ def main():
             point_time_column=getattr(config, 'extraction', {}).get('point_time_column', None),
     )
 
+    # Seeded before the initial design draws anything (a random or Latin hypercube design, the prior sample of the adaptive gate). A restart without a configured seed reuses the one its calibration stored.
+    random_seed = seed_calibration(
+        config.sampling.get('random_seed', None),
+        restart_dictionary=(os.path.join(full_complexity_model.calibration_folder, 'BAL_dictionary.pkl')
+                            if full_complexity_model.only_bal_mode else None))
+
     # Setup and run the experiment
     exp_design = setup_experiment_design(
         complex_model=full_complexity_model,
@@ -850,7 +856,7 @@ def main():
         bal_n_jobs=config.sampling.get('bal_n_jobs', -1),
         tp_normalization=config.sampling.get('tp_normalization', True),
         gp_mean=config.sampling.get('gp_mean', 'constant'),
-        random_seed=config.sampling.get('random_seed', None),
+        random_seed=random_seed,
     )
 
 if __name__ == "__main__":
