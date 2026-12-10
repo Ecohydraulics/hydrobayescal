@@ -3,7 +3,7 @@
 TELEMAC & OpenFOAM Bindings
 ===========================
 
-A complete surrogate-assisted calibration using Gaussian Process and Bayesian Active Learning (BAL) is performed for a hydrodynamic model using Telemac and is launched with the main script as follows:
+A complete surrogate-assisted calibration using Gaussian Process and Bayesian Active Learning (BAL) is performed for a hydrodynamic model using Telemac or OpenFOAM and is launched with the main script as follows:
 
 .. image:: _static/UML-bal-reduced.png
    :alt: UML complete surrogate assisted calibration
@@ -13,7 +13,7 @@ A complete surrogate-assisted calibration using Gaussian Process and Bayesian Ac
 TELEMAC simulation folder
 -------------------------
 
-To run HydroBayesCal using Telemac, you need to have Telemac installed in your PC and all the necesary files to run a hydrodynamic model.
+To run HydroBayesCal using Telemac, you need to have Telemac installed in your PC and all the necessary files to run a hydrodynamic model.
 First, create a folder called **telemac_simulation** and copy the necessary files for a Telemac simulation into it:
 For example, for a hydrodynamic numerical model you might require:
 
@@ -22,7 +22,7 @@ For example, for a hydrodynamic numerical model you might require:
 - **boundary-conditions.cli:** File that defines the type and location of the boundary conditions.
 - **geometry.slf:** File that defines the mesh structure for the hydrodynamic model.
 - **zones.tbl:** File that defines the roughness zones of the mesh.
-- **rating-curve.txt:**: File that defines the stage-discharge rating curve of the outlet boundary condition.
+- **rating-curve.txt:** File that defines the stage-discharge rating curve of the outlet boundary condition.
 
 .. admonition:: Note
 
@@ -32,15 +32,31 @@ For example, for a hydrodynamic numerical model you might require:
 OpenFOAM simulation folder
 --------------------------
 
+To run HydroBayesCal using OpenFOAM, you need a working OpenFOAM installation (the binding is developed with OpenFOAM v2412) with ``interFoam``, ``decomposePar``, ``reconstructPar`` and ``foamToVTK`` on the ``PATH``. First, create a folder called ``case_template`` that contains a complete ``interFoam`` case. HydroBayesCal copies this folder for every simulation (into ``model_dir``) and modifies the calibration parameters in the copy. For example, a free-surface flow model requires:
+
+- ``0/``: Initial and boundary conditions (``U``, ``p_rgh``, ``alpha.water``, ``k``, ``epsilon``, ``nut``). The bed patch in ``nut`` defines the bed roughness that HydroBayesCal changes during calibration (see :ref:`usage-openfoam`).
+- ``constant/``: Mesh (``polyMesh``), gravity (``g``), fluid properties (``transportProperties``) and turbulence model (``turbulenceProperties``, including the ``kEpsilonCoeffs`` subdictionary if k-ε coefficients are calibrated).
+- ``system/``: Simulation control (``controlDict``), numerical schemes (``fvSchemes``), solver settings (``fvSolution``) and domain decomposition for the parallel run (``decomposeParDict``).
+- ``<start time>/`` (optional): A developed flow field (e.g., ``300/``) to hot-start every simulation. Set ``startFrom startTime`` and ``startTime`` in ``controlDict`` accordingly. HydroBayesCal also updates the roughness in this time directory, so that each simulation starts from the developed flow with its own parameter values.
+
+The ``controlDict`` must write the fields needed for the calibration targets:
+
+- ``k`` must be written (e.g., with a ``writeObjects`` function object), otherwise TKE is ``NaN``.
+- For unsteady (URANS) simulations, a ``fieldAverage`` function object with ``U`` (``mean on; prime2Mean on;``) adds the resolved velocity fluctuations to the TKE. Start the averaging (``timeStart``) after the flow has adjusted to the new parameter values.
+- HydroBayesCal averages the last ``n_avg_timesteps`` written time steps, so ``writeInterval`` and ``n_avg_timesteps`` together define the averaging window.
+
+The measured data are stored in a ``.csv`` file with one row per measurement point, the coordinates ``x``, ``y`` and ``z`` (column names are not case-sensitive; all three are required), and one ``<QUANTITY>_DATA`` and ``<QUANTITY>_ERROR`` column for each quantity (e.g., ``U_MAG_DATA``, ``U_MAG_ERROR``, ``TKE_DATA``, ``TKE_ERROR``). The available quantities are listed in :ref:`usage-openfoam`.
+
 .. note::
 
-    Section under development by Federica Scolari.
+    - *Please, before starting any BAL calibration, check that your case template runs properly with OpenFOAM.*
+    - *Each simulation writes its full output. Set* ``delete_complex_outputs=True`` *if disk space is limited.*
 
 
 HydroBayesCal parameters
 -------------------------
 
-A complete surrogate assisted calibration of a hydrodynamic model requires the definition of some parameters corresponding to the complex model (e.g. Telemac or OpenFoam) and parameters for the metamodel construction based on Gaussian Process.
+A complete surrogate assisted calibration of a hydrodynamic model requires the definition of some parameters corresponding to the complex model (e.g. Telemac or OpenFOAM) and parameters for the metamodel construction based on Gaussian Process.
 
 Example of a Telemac ``complex_model`` instance:
 
@@ -61,7 +77,7 @@ Example of a Telemac ``complex_model`` instance:
             calibration_parameters=["zone1", "zone2", "zone3", "ROUGHNESS COEFFICIENT OF BOUNDARIES", ],
             param_values=[[0.011, 0.79], [0.011, 0.79], [0.0016, 0.060], [0.018, 0.028]],
             extraction_quantities=["WATER DEPTH", "SCALAR VELOCITY", "TURBULENT ENERGY", "VELOCITY U", "VELOCITY V"],
-            calibration_quantities= ["WATER DEPTH", "SCALAR VELOCITY"]
+            calibration_quantities=["WATER DEPTH", "SCALAR VELOCITY"]
             dict_output_name="output-data",
             user_param_values=False,
             max_runs=30,
@@ -85,13 +101,55 @@ The prior assumptions for these uncertain calibration parameters are defined as 
 
     param_values=[[0.011, 0.79], [0.011, 0.79], [0.0016, 0.060], [0.018, 0.028]].
 
-The measured data, stored in a `.csv` file, should consists of water depth and scalar velocity. Each of these quantities has a measurement error which is also assigned in the corresponding column in the .csv file. These quantities will be the calibration targets and are extracted from the model. The user-specified ``calibration_quantities`` are ["WATER DEPTH", "SCALAR VELOCITY"].
+The measured data, stored in a `.csv` file, should consist of water depth and scalar velocity. Each of these quantities has a measurement error which is also assigned in the corresponding column in the .csv file. These quantities will be the calibration targets and are extracted from the model. The user-specified ``calibration_quantities`` are ["WATER DEPTH", "SCALAR VELOCITY"].
+
 .. code::
 
     calibration_quantities=["WATER DEPTH", "SCALAR VELOCITY"]
 
 For more details on the assignment of calibration parameters, please refer to the section :ref:`HydroSimulations_class`.
 
+Example of an OpenFOAM ``complex_model`` instance:
+
+.. code-block:: python
+
+    from hydroBayesCal.openfoam.control_openfoam import OpenFOAMModel
+
+    complex_model = OpenFOAMModel(
+        case_template_dir="/path/to/case_template",
+        solver_name="interFoam",
+        n_processors=8,
+        results_filename_base="results",
+        control_file="system/controlDict",
+        alpha_water_name="alpha.water",
+        water_surface_alpha=0.5,
+        reference_z=0.0,
+        n_avg_timesteps=10,
+        model_dir="/path/to/model_directory",
+        res_dir="/path/to/results_directory",
+        calibration_pts_file_path="/path/to/calibration_points.csv",
+        n_cpus=8,
+        init_runs=10,
+        max_runs=20,
+        calibration_parameters=["ks", "Cmu"],
+        param_values=[[0.001, 0.1], [0.06, 0.12]],
+        extraction_quantities=["U_x", "U_y", "U_z", "U_MAG", "TKE"],
+        calibration_quantities=["U_MAG"],
+        dict_output_name="output-data",
+        user_param_values=False,
+        complete_bal_mode=True,
+        only_bal_mode=False,
+        delete_complex_outputs=True,
+        validation=False
+    )
+
+In this example, the OpenFOAM case is saved in the folder defined in ``case_template_dir``, which is copied into ``model_dir`` for every simulation. Each simulation runs in parallel on ``n_processors`` subdomains.
+
+The prior assumptions for the calibration parameters are defined as ranges in ``param_values`` following a uniform distribution. The model is calibrated for the bed roughness ``ks`` (in m) and the k-ε coefficient ``Cmu``:
+
+``param_values=[[0.001, 0.1], [0.06, 0.12]]``.
+
+All quantities in ``extraction_quantities`` are extracted at the measurement points for every simulation, while only the quantities in ``calibration_quantities`` are used as calibration targets. Other targets can be chosen afterwards without new simulations, see :ref:`usage-openfoam`. The fields are time-averaged over the last ``n_avg_timesteps`` written time steps, and only the water phase (``alpha.water`` above ``water_surface_alpha``) is considered.
 
 Experiment Design Definition
 ----------------------------
@@ -201,7 +259,7 @@ Returns
 Run BAL Calibration
 -------------------
 
-This step performs **stochastic calibration** of the Telemac hydrodynamic model using
+This step performs **stochastic calibration** of the hydrodynamic model using
 **Surrogate-Assisted Bayesian Inversion**. The surrogate model is constructed with
 **Gaussian Process Regression (GPR)**, supporting both **Single-Output GP** and **Multi-Output GP** formulations.
 
@@ -344,7 +402,7 @@ The generated folders and their contents are as follows:
     It is possible also to build the surrogate model with either **ALL** the restart data or just a **PART** of it. To use only a part of it, initialize the ``initial_runs`` with the desired number of initial training ponts.
 
    - **``initial-collocation-points.csv``**:
-     Contains the initial parameter combinations used for surrogate training and further BAL calibration..
+     Contains the initial parameter combinations used for surrogate training and further BAL calibration.
      The number of collocation points corresponds to the value assigned in ``init_runs``.
 
    - **``initial-outputs.json``**:
